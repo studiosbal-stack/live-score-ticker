@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Realtime Cloud-Synced Sports Scoreboard & Ticker</title>
+  <!-- Sports style bold font -->
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&display=swap" rel="stylesheet">
+  <!-- MQTT Realtime Engine CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+  
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    /* DEFAULT STRUCTURE */
+    body {
+      font-family: 'Oswald', sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      background: transparent;
+    }
+
+    /* --- DYNAMIC DISPLAY MODES --- */
+    .setup-container, .admin-panel, .geo-scoreboard-container, .overlay-wrapper {
+      display: none;
+    }
+
+    /* SETUP MODE UI DISPLAY */
+    body.mode-setup {
+      background: #0f172a;
+      color: #ffffff;
+      overflow-y: auto;
+    }
+    body.mode-setup .setup-container {
+      display: block;
+      max-width: 550px;
+      margin: 40px auto;
+      background: #1e293b;
+      padding: 25px;
+      border-radius: 12px;
+      border: 2px solid #ffb800;
+      box-shadow: 0 15px 35px rgba(0,0,0,0.6);
+      text-align: center;
+    }
+
+    /* ADMIN PANEL MODE UI DISPLAY (MOBILE OPTIMIZED) */
+    body.mode-admin {
+      background: #0f172a;
+      color: #ffffff;
+      overflow-y: auto;
+      height: auto;
+      padding: 10px;
+    }
+    body.mode-admin .admin-panel {
+      display: block;
+      margin: 0 auto;
+      width: 100%;
+      max-width: 800px;
+      background: rgba(30, 41, 59, 0.95);
+      border: 2px solid #ffb800;
+      border-radius: 8px;
+      padding: 15px;
+    }
+
+    /* VIEW MODE UI DISPLAY (OBS OVERLAY) */
+    body.mode-view {
+      background: transparent !important;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end; 
+      align-items: center; /* Centering for width control */
+    }
+    body.mode-view .geo-scoreboard-container {
+      display: flex;
+    }
+    body.mode-view .overlay-wrapper {
+      display: flex;
+    }
+
+    /* --- COMMON COMPONENTS STYLING --- */
+    .input-group {
+      margin-bottom: 15px;
+      text-align: left;
+    }
+    .input-group label {
+      display: block;
+      font-size: 0.9rem;
+      color: #94a3b8;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      font-weight: bold;
+    }
+    .input-group input {
+      width: 100%;
+      padding: 10px;
+      background: #0f172a;
+      border: 1px solid #475569;
+      color: white;
+      font-family: 'Oswald', sans-serif;
+      border-radius: 6px;
+      font-size: 1rem;
+    }
+    .input-group input:focus {
+      outline: none;
+      border-color: #ffb800;
+    }
+
+    .action-btn {
+      background: #475569;
+      color: white;
+      border: none;
+      padding: 8px 14px;
+      cursor: pointer;
+      border-radius: 4px;
+      font-family: 'Oswald', sans-serif;
+      font-weight: 700;
+      text-transform: uppercase;
+      transition: 0.2s;
+    }
+    .action-btn:hover { background: #64748b; }
+    .btn-blue-action { background: #1e6fd9; }
+    .btn-blue-action:hover { background: #3b82f6; }
+    .btn-red { background: #ef4444; }
+    .btn-red:hover { background: #dc2626; }
+
+    .input-row {
+      display: flex;
+      gap: 10px;
+    }
+    .btn-grid {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+      align-items: center;
+      background: #0f172a;
+      padding: 10px;
+      border-radius: 6px;
+    }
+
+    /* Admin Navigation Tabs */
+    .admin-tabs {
+      display: flex;
+      gap: 5px;
+      margin: 15px 0;
+      border-bottom: 2px solid #334155;
+      padding-bottom: 8px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .admin-tab-btn {
+      background: #0f172a;
+      color: #fff;
+      border: 1px solid #475569;
+      padding: 6px 14px;
+      cursor: pointer;
+      font-family: 'Oswald', sans-serif;
+      font-weight: bold;
+      text-transform: uppercase;
+      border-radius: 4px;
+    }
+    .admin-tab-btn.active {
+      background: #ffb800;
+      color: #000;
+      border-color: #ffb800;
+    }
+    .sport-control-panel {
+      display: none;
+      background: #1e293b;
+      padding: 12px;
+      border-radius: 6px;
+      border: 1px solid #334155;
+      margin-bottom: 15px;
+    }
+    .sport-control-panel.active { display: block; }
+
+    /* --- MATCH-COLORED SCOREBOARD WIDGET --- */
+    .geo-scoreboard-container {
+      position: fixed;
+      top: 30px;
+      right: 40px;
+      flex-direction: column;
+      align-items: center;
+      z-index: 500;
+      filter: drop-shadow(0px 8px 16px rgba(0,0,0,0.6));
+      transition: opacity 0.4s ease, transform 0.4s ease;
+    }
+    .geo-scoreboard-container.hidden {
+      opacity: 0;
+      transform: translateY(-80px);
+    }
+    .geo-top-info {
+      background: #e60000; 
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 700;
+      padding: 4px 30px;
+      text-transform: uppercase;
+      clip-path: polygon(15% 0%, 85% 0%, 100% 100%, 0% 100%);
+      margin-bottom: -2px;
+      z-index: 2;
+      letter-spacing: 1px;
+      text-align: center;
+      min-width: 170px;
+    }
+    .geo-main-row {
+      display: flex;
+      align-items: center;
+      z-index: 1;
+    }
+    .geo-team-left {
+      background: #ffb800; 
+      color: #000000;
+      font-size: 24px;
+      font-weight: 700;
+      padding: 8px 35px 8px 25px;
+      text-transform: uppercase;
+      clip-path: polygon(0% 0%, 100% 0%, 88% 100%, 0% 100%);
+      min-width: 195px;
+      text-align: right;
+      margin-right: -20px;
+    }
+    .geo-team-right {
+      background: #ffb800; 
+      color: #000000;
+      font-size: 24px;
+      font-weight: 700;
+      padding: 8px 25px 8px 35px;
+      text-transform: uppercase;
+      clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 12% 100%);
+      min-width: 195px;
+      text-align: left;
+      margin-left: -20px;
+    }
+    .geo-score-badge {
+      background: linear-gradient(135deg, #015112 0%, #013d0e 100%); 
+      color: #ffffff;
+      font-size: 32px;
+      font-weight: 700;
+      padding: 4px 30px;
+      min-width: 150px;
+      text-align: center;
+      clip-path: polygon(12% 0%, 88% 0%, 100% 50%, 88% 100%, 12% 100%, 0% 50%);
+      z-index: 3;
+    }
+
+    /* --- TICKER SYSTEM --- */
+    .overlay-wrapper {
+      width: 100%;
+      flex-direction: column;
+      filter: drop-shadow(0px 10px 15px rgba(0,0,0,0.5));
+      transition: width 0.2s ease;
+    }
+    .top-bar {
+      display: flex;
+      height: 52px;
+      background: #ffb800;
+      position: relative;
+      overflow: hidden;
+      align-items: center;
+      border-top: 3px solid #000;
+    }
+    .title-container {
+      position: relative;
+      height: 100%;
+      filter: drop-shadow(6px 0px 0px #ffb800) drop-shadow(8px 0px 0px #000000);
+      z-index: 5;
+    }
+    .green-title {
+      background: #015112; 
+      color: #ffffff;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      padding: 0 60px 0 20px;
+      font-size: 22px;
+      font-weight: 700;
+      text-transform: uppercase;
+      clip-path: polygon(0 0, 100% 0, 86% 100%, 0 100%);
+      white-space: nowrap;
+    }
+    .yellow-content {
+      flex-grow: 1;
+      height: 100%;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+    }
+    .yellow-ticker-track {
+      display: flex;
+      white-space: nowrap;
+      animation: scrollTicker 15s linear infinite;
+    }
+    .yellow-ticker-item {
+      font-size: 20px;
+      font-weight: 700;
+      color: #000000;
+      text-transform: uppercase;
+      padding-right: 80px;
+    }
+    .yellow-bullet { color: #015112; margin: 0 15px; }
+    
+    .red-separator {
+      height: 4px;
+      background: #e60000;
+      width: 100%;
+      z-index: 10;
+      box-shadow: 0px 0px 8px rgba(230, 0, 0, 0.8);
+    }
+    
+    .bottom-ticker {
+      background: #013d0e;
+      height: 42px;
+      width: 100%;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+    }
+    .ticker-track {
+      display: flex;
+      white-space: nowrap;
+      animation: scrollTicker 25s linear infinite;
+    }
+    .ticker-item {
+      color: #ffffff;
+      font-size: 20px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding-right: 60px;
+    }
+    .ticker-bullet { color: #ffb800; margin: 0 15px; }
+
+    @keyframes scrollTicker {
+      0% { transform: translate3d(0, 0, 0); }
+      100% { transform: translate3d(-50%, 0, 0); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- STEP 1: INITIAL LINK GENERATOR SCREEN -->
+  <div id="setupScreen" class="setup-container">
+    <h2 style="color:#ffb800; margin-bottom:10px;">📺 Live Screen Bridge Setup</h2>
+    <p style="color:#cbd5e1; font-size:0.95rem; margin-bottom:20px;">Apne Mobile ya PC se live control karein!</p>
+    
+    <div class="input-group">
+      <label>Apna Koi Bhi Ek Unique ID Code Likhein:</label>
+      <input type="text" id="setupStreamId" value="apna_virsa_live" placeholder="Jaise: apna_virsa_tv">
+    </div>
+    
+    <button class="action-btn btn-blue-action" style="width:100%; padding:12px; font-size:1.1rem;" onclick="generateLiveLinks()">Setup Links Generate Karein</button>
+    
+    <div id="linksResult" style="display:none; margin-top:25px; text-align:left; background:#0f172a; padding:15px; border-radius:8px; border:1px solid #475569;">
+      <h4 style="color:#ffb800; margin-bottom:12px;">👇 Aapke Links Tayar Hain:</h4>
+      
+      <p style="margin-bottom:5px; font-size:0.9rem;"><strong>1. MOBILE / CHROME Controller Panel Link:</strong></p>
+      <div style="display:flex; gap:5px; margin-bottom:15px;">
+        <input type="text" id="chromeLinkVal" readonly style="flex-grow:1; padding:6px; font-size:12px; background:#1e293b; color:#fff; border:1px solid #334155;">
+        <button class="action-btn" style="padding:4px 10px;" onclick="copyTextLink('chromeLinkVal')">Copy</button>
+        <button class="action-btn btn-blue-action" style="padding:4px 10px;" onclick="window.open(document.getElementById('chromeLinkVal').value, '_blank')">Open</button>
+      </div>
+
+      <p style="margin-bottom:5px; font-size:0.9rem;"><strong>2. OBS BROWSER SOURCE Link:</strong></p>
+      <div style="display:flex; gap:5px;">
+        <input type="text" id="obsLinkVal" readonly style="flex-grow:1; padding:6px; font-size:12px; background:#1e293b; color:#fff; border:1px solid #334155;">
+        <button class="action-btn" style="padding:4px 10px;" onclick="copyTextLink('obsLinkVal')">Copy</button>
+      </div>
+      <p style="font-size:12px; color:#94a3b8; margin-top:8px;">💡 <b>Mobile Tip:</b> Upar ka Link No. 1 netlify par upload karke phone me open karein taaki error na aaye.</p>
+    </div>
+  </div>
+
+  <!-- STEP 2: LIVE SCOREBOARD WIDGET (OBS VIEW) -->
+  <div class="geo-scoreboard-container" id="liveScoreboard">
+    <div class="geo-top-info" id="geoTopInfoDisplay">KABADDI MATCH • FIRST HALF</div>
+    <div class="geo-main-row">
+      <div class="geo-team-left" id="geoTeam1Display">TEAM 1</div>
+      <div class="geo-score-badge" id="geoScoreDisplay">0-0</div>
+      <div class="geo-team-right" id="geoTeam2Display">TEAM 2</div>
+    </div>
+  </div>
+
+  <!-- STEP 3: TICKER OVERLAY LAYER (OBS VIEW) -->
+  <div class="overlay-wrapper">
+    <div class="top-bar">
+      <div class="title-container">
+        <div class="green-title" id="displayGreenTitle">LIVE MATCH</div>
+      </div>
+      <div class="yellow-content">
+        <div class="yellow-ticker-track">
+          <span class="yellow-ticker-item" id="y-item1">LIVE STREAM TRACKING</span>
+          <span class="yellow-ticker-item" id="y-item2">LIVE STREAM TRACKING</span>
+        </div>
+      </div>
+    </div>
+    <div class="red-separator"></div>
+    <div class="bottom-ticker">
+      <div class="ticker-track">
+        <span class="ticker-item" id="item1">WELCOME TO LIVE MATCH BROADCAST</span>
+        <span class="ticker-item" id="item2">WELCOME TO LIVE MATCH BROADCAST</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 4: MOBILE & GOOGLE CHROME CONTROL PANEL -->
+  <div class="admin-panel" id="adminPanel">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:5px;">
+      <h3 style="color:#ffb800; font-size:1.1rem;">🔴 Mobile / PC Live Size Controller</h3>
+      <div id="connectionStatusBadge" style="background:#ef4444; padding:4px 8px; border-radius:4px; font-size:11px; font-weight:bold;">Connecting...</div>
+    </div>
+
+    <div style="background:#0f172a; padding:10px; border-radius:6px; margin-bottom:12px; border:1px solid #334155; text-align:center;">
+       <span id="adminLivePreviewText" style="font-size:0.95rem; font-weight:bold; color:#fff; letter-spacing:1px;">LOADING...</span>
+    </div>
+
+    <div style="margin-bottom:12px; display:flex; gap:8px;">
+      <button class="action-btn btn-blue-action" onclick="toggleScoreboardShow()" style="flex:1; font-size:0.85rem;">SCOREBOARD SHOW/HIDE</button>
+      <button class="action-btn" onclick="broadcastData()" style="background:#22c55e; font-size:0.85rem;">🔄 RESYNC OBS</button>
+    </div>
+
+    <div class="admin-tabs">
+      <button class="admin-tab-btn active" onclick="switchSportTab('kabaddi')">Kabaddi</button>
+      <button class="admin-tab-btn" onclick="switchSportTab('cricket')">Cricket</button>
+      <button class="admin-tab-btn" onclick="switchSportTab('football')">Football</button>
+      <button class="admin-tab-btn" onclick="switchSportTab('volleyball')">Volleyball</button>
+      <button class="admin-tab-btn" onclick="switchSportTab('other')">Other</button>
+    </div>
+
+    <!-- SPORT CONTROLS PANELS (KABADDI, CRICKET ETC) -->
+    <div id="ctrl-kabaddi" class="sport-control-panel active">
+      <div class="input-row">
+        <div class="input-group" style="flex:1;"><label>Team 1</label><input type="text" id="k-t1-name" value="TEAM 1" oninput="updateSportData()"></div>
+        <div class="input-group" style="flex:1;"><label>Team 2</label><input type="text" id="k-t2-name" value="TEAM 2" oninput="updateSportData()"></div>
+      </div>
+      <div class="input-group"><label>Round/Match Info</label><input type="text" id="k-info" value="KABADDI • FIRST HALF" oninput="updateSportData()"></div>
+      <div class="btn-grid">
+        <strong>T1:</strong>
+        <button class="action-btn btn-blue-action" style="background:#ea580c;" onclick="adjustScore('kabaddi', 1, 1.5)">+1.5</button>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('kabaddi', 1, 1)">+1</button>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('kabaddi', 1, 2)">+2</button>
+        <button class="action-btn btn-red" onclick="adjustScore('kabaddi', 1, -1)">-1</button>
+        <span style="color:#475569;">|</span>
+        <strong>T2:</strong>
+        <button class="action-btn btn-blue-action" style="background:#ea580c;" onclick="adjustScore('kabaddi', 2, 1.5)">+1.5</button>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('kabaddi', 2, 1)">+1</button>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('kabaddi', 2, 2)">+2</button>
+        <button class="action-btn btn-red" onclick="adjustScore('kabaddi', 2, -1)">-1</button>
+      </div>
+    </div>
+
+    <!-- CRICKET CONTROLS -->
+    <div id="ctrl-cricket" class="sport-control-panel">
+      <div class="input-row">
+        <div class="input-group" style="flex:1;"><label>Batting</label><input type="text" id="c-t1-name" value="IND" oninput="updateSportData()"></div>
+        <div class="input-group" style="flex:1;"><label>Bowling</label><input type="text" id="c-t2-name" value="AUS" oninput="updateSportData()"></div>
+      </div>
+      <div class="input-row">
+        <div class="input-group" style="flex:1;"><label>Overs</label><input type="text" id="c-overs" value="0.0" oninput="updateSportData()"></div>
+        <div class="input-group" style="flex:1;"><label>Target</label><input type="text" id="c-target" value="TGT: N/A" oninput="updateSportData()"></div>
+      </div>
+      <div class="btn-grid">
+        <strong>Runs:</strong>
+        <button class="action-btn btn-blue-action" onclick="adjustCricket('runs', 1)">+1</button>
+        <button class="action-btn btn-blue-action" onclick="adjustCricket('runs', 4)">+4</button>
+        <button class="action-btn btn-blue-action" onclick="adjustCricket('runs', 6)">+6</button>
+        <button class="action-btn btn-red" onclick="adjustCricket('runs', -1)">-1</button>
+        <span style="color:#475569;">|</span>
+        <strong>Wkts:</strong>
+        <button class="action-btn btn-red" onclick="adjustCricket('wickets', 1)">+1 Wkt</button>
+        <button class="action-btn" onclick="adjustCricket('wickets', -1)">-1</button>
+      </div>
+    </div>
+
+    <!-- FOOTBALL CONTROLS -->
+    <div id="ctrl-football" class="sport-control-panel">
+      <div class="input-row">
+        <div class="input-group" style="flex:1;"><label>Team 1</label><input type="text" id="f-t1-name" value="TEAM 1" oninput="updateSportData()"></div>
+        <div class="input-group" style="flex:1;"><label>Team 2</label><input type="text" id="f-t2-name" value="TEAM 2" oninput="updateSportData()"></div>
+      </div>
+      <div class="input-group"><label>Match Time</label><input type="text" id="f-time" value="FULL TIME" oninput="updateSportData()"></div>
+      <div class="btn-grid">
+        <strong>T1 Goals:</strong>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('football', 1, 1)">+1</button>
+        <button class="action-btn btn-red" onclick="adjustScore('football', 1, -1)">-1</button>
+        <span style="color:#475569;">|</span>
+        <strong>T2 Goals:</strong>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('football', 2, 1)">+1</button>
+        <button class="action-btn btn-red" onclick="adjustScore('football', 2, -1)">-1</button>
+      </div>
+    </div>
+
+    <!-- VOLLEYBALL CONTROLS -->
+    <div id="ctrl-volleyball" class="sport-control-panel">
+      <div class="input-row">
+        <div class="input-group" style="flex:1;"><label>Team 1</label><input type="text" id="v-t1-name" value="TEAM 1" oninput="updateSportData()"></div>
+        <div class="input-group" style="flex:1;"><label>Team 2</label><input type="text" id="v-t2-name" value="TEAM 2" oninput="updateSportData()"></div>
+      </div>
+      <div class="input-group"><label>Set Info</label><input type="text" id="v-info" value="SET 1" oninput="updateSportData()"></div>
+      <div class="btn-grid">
+        <strong>T1 Pts:</strong>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('volleyball', 1, 1)">+1</button>
+        <button class="action-btn btn-red" onclick="adjustScore('volleyball', 1, -1)">-1</button>
+        <strong>(Sets: <span id="v-sets-t1-lbl">0</span>)</strong>
+        <button class="action-btn" onclick="adjustVolleyballSets(1, 1)">+1 Set</button>
+        <span style="color:#475569;">|</span>
+        <strong>T2 Pts:</strong>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('volleyball', 2, 1)">+1</button>
+        <button class="action-btn btn-red" onclick="adjustScore('volleyball', 2, -1)">-1</button>
+        <strong>(Sets: <span id="v-sets-t2-lbl">0</span>)</strong>
+        <button class="action-btn" onclick="adjustVolleyballSets(2, 1)">+1 Set</button>
+      </div>
+    </div>
+
+    <!-- OTHER SPORTS CONTROLS -->
+    <div id="ctrl-other" class="sport-control-panel">
+      <div class="input-group"><label>Sport Tag</label><input type="text" id="o-sport-name" value="MATCH" oninput="updateSportData()"></div>
+      <div class="input-row">
+        <div class="input-group" style="flex:1;"><label>Team 1</label><input type="text" id="o-t1-name" value="TEAM 1" oninput="updateSportData()"></div>
+        <div class="input-group" style="flex:1;"><label>Team 2</label><input type="text" id="o-t2-name" value="TEAM 2" oninput="updateSportData()"></div>
+      </div>
+      <div class="input-group"><label>Extra Info</label><input type="text" id="o-info" value="LIVE" oninput="updateSportData()"></div>
+      <div class="btn-grid">
+        <strong>T1:</strong>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('other', 1, 1)">+1</button>
+        <button class="action-btn btn-red" onclick="adjustScore('other', 1, -1)">-1</button>
+        <span style="color:#475569;">|</span>
+        <strong>T2:</strong>
+        <button class="action-btn btn-blue-action" onclick="adjustScore('other', 2, 1)">+1</button>
+        <button class="action-btn btn-red" onclick="adjustScore('other', 2, -1)">-1</button>
+      </div>
+    </div>
+
+    <button class="action-btn btn-red" style="width: 100%; margin: 5px 0 15px 0; font-size:0.85rem;" onclick="resetCurrentSportScore()">RESET CURRENT SCORE COUNTERS</button>
+    <hr style="border: 1px solid #334155; margin: 15px 0;">
+
+    <!-- GLOBAL WIDTH CONTROL -->
+    <div class="input-group" style="background: rgba(255,255,255,0.05); padding: 10px; border-radius: 6px;">
+      <label style="color:#fff;">📐 Overall Ticker Width Control (%)</label>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <input type="range" id="inputTickerWidth" min="40" max="100" value="100" style="flex-grow:1;" oninput="updateWidthLabel(this.value)">
+        <span id="tickerWidthVal" style="font-weight:bold; min-width:40px; color:#ffb800;">100%</span>
+      </div>
+    </div>
+
+    <div class="input-group"><label>Left Title (Green Box)</label><input type="text" id="inputGreenTitle" value="LIVE MATCH" oninput="updateTickerData()"></div>
+    
+    <!-- 1. YELLOW TICKER TRACK CONTROL -->
+    <div style="background: rgba(255,184,0,0.1); padding: 10px; border-radius: 6px; border-left: 4px solid #ffb800; margin-bottom: 15px;">
+      <div class="input-group" style="margin-bottom: 8px;">
+        <label style="color:#ffb800;">💛 Yellow Track Text</label>
+        <input type="text" id="inputYellowText" value="Live Tournament Update" oninput="updateTickerData()">
+      </div>
+      <div class="input-group" style="margin-bottom: 8px;">
+        <label style="font-size: 0.8rem;">Yellow Speed & State</label>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <input type="range" id="inputYellowSpeed" min="5" max="60" value="15" style="flex-grow:1;" oninput="updateYellowSpeed(this.value)">
+          <span id="yellowSpeedVal" style="font-weight:bold; min-width:35px;">15s</span>
+          <button id="pauseYellowBtn" class="action-btn" style="background:#ea580c; padding: 4px 10px; font-size: 0.85rem;" onclick="toggleYellowPause()">⏸ PAUSE</button>
+        </div>
+      </div>
+      <div class="input-group" style="margin-bottom: 0;">
+        <label style="font-size: 0.8rem; color:#ccc;">Yellow Bar Height (px)</label>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <input type="range" id="inputYellowHeight" min="30" max="120" value="52" style="flex-grow:1;" oninput="updateYellowHeightLabel(this.value)">
+          <span id="yellowHeightVal" style="font-weight:bold; min-width:35px;">52px</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. BOTTOM GREEN TICKER TRACK CONTROL -->
+    <div style="background: rgba(1,81,18,0.15); padding: 10px; border-radius: 6px; border-left: 4px solid #22c55e; margin-bottom: 15px;">
+      <div class="input-group" style="margin-bottom: 8px;">
+        <label style="color:#22c55e;">💚 Bottom Green Text</label>
+        <input type="text" id="inputTickerText" value="WELCOME TO EXCLUSIVE SPORTS LIVE STREAM BROADCAST" oninput="updateTickerData()">
+      </div>
+      <div class="input-group" style="margin-bottom: 8px;">
+        <label style="font-size: 0.8rem;">Green Speed & State</label>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <input type="range" id="inputGreenSpeed" min="5" max="60" value="25" style="flex-grow:1;" oninput="updateGreenSpeed(this.value)">
+          <span id="greenSpeedVal" style="font-weight:bold; min-width:35px;">25s</span>
+          <button id="pauseGreenBtn" class="action-btn" style="background:#ea580c; padding: 4px 10px; font-size: 0.85rem;" onclick="toggleGreenPause()">⏸ PAUSE</button>
+        </div>
+      </div>
+      <div class="input-group" style="margin-bottom: 0;">
+        <label style="font-size: 0.8rem; color:#ccc;">Green Bar Height (px)</label>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <input type="range" id="inputGreenHeight" min="30" max="120" value="42" style="flex-grow:1;" oninput="updateGreenHeightLabel(this.value)">
+          <span id="greenHeightVal" style="font-weight:bold; min-width:35px;">42px</span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    let matchData = {
+      activeSport: 'kabaddi',
+      isYellowPaused: false,
+      isGreenPaused: false,
+      kabaddi: { t1Score: 0, t2Score: 0 },
+      cricket: { runs: 0, wickets: 0 },
+      football: { t1Score: 0, t2Score: 0 },
+      volleyball: { t1Score: 0, t2Score: 0, t1Sets: 0, t2Sets: 0 },
+      other: { t1Score: 0, t2Score: 0 }
+    };
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const mode = urlParams.get('mode') || 'setup'; 
+    const streamId = urlParams.get('id') || 'default_stream';
+    document.body.classList.add('mode-' + mode);
+
+    const brokerUrl = 'wss://broker.hivemq.com:8884/mqtt';
+    const topic = 'apnavirsa/live_broadcast_sync/' + streamId;
+    let mqttClient = null;
+
+    if (mode === 'admin' || mode === 'view') {
+      mqttClient = mqtt.connect(brokerUrl);
+      
+      mqttClient.on('connect', () => {
+        if(mode === 'admin') {
+          let statusBadge = document.getElementById('connectionStatusBadge');
+          statusBadge.style.background = '#22c55e';
+          statusBadge.innerText = 'Online / Cloud Connected';
+          broadcastData(); 
+        } else if(mode === 'view') {
+          mqttClient.subscribe(topic);
+        }
+      });
+
+      mqttClient.on('offline', () => {
+        if(mode === 'admin') {
+          let statusBadge = document.getElementById('connectionStatusBadge');
+          statusBadge.style.background = '#ef4444';
+          statusBadge.innerText = 'Offline / Reconnecting...';
+        }
+      });
+    }
+
+    function generateLiveLinks() {
+      let idInput = document.getElementById('setupStreamId').value.replace(/[^a-zA-Z0-9_]/g, "").trim();
+      if(!idInput) { alert('Ek saaf code ya name daalein!'); return; }
+      
+      let baseUri = window.location.href.split('?')[0];
+      document.getElementById('chromeLinkVal').value = `${baseUri}?mode=admin&id=${idInput}`;
+      document.getElementById('obsLinkVal').value = `${baseUri}?mode=view&id=${idInput}`;
+      document.getElementById('linksResult').style.display = 'block';
+    }
+    
+    function copyTextLink(elId) {
+      let targetInput = document.getElementById(elId);
+      targetInput.select();
+      document.execCommand('copy');
+      alert("Link copy ho gaya hai!");
+    }
+
+    function switchSportTab(sportName) {
+      matchData.activeSport = sportName;
+      document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
+      event.target.classList.add('active');
+      document.querySelectorAll('.sport-control-panel').forEach(p => p.classList.remove('active'));
+      document.getElementById(`ctrl-${sportName}`).classList.add('active');
+      updateSportData();
+    }
+
+    function adjustScore(sport, team, scoreVal) {
+      if(team === 1) {
+        matchData[sport].t1Score = Math.max(0, matchData[sport].t1Score + scoreVal);
+      } else {
+        matchData[sport].t2Score = Math.max(0, matchData[sport].t2Score + scoreVal);
+      }
+      updateSportData();
+    }
+
+    // SLIDER VALUE UPDATERS
+    function updateWidthLabel(val) {
+      document.getElementById('tickerWidthVal').innerText = val + "%";
+      broadcastData();
+    }
+    function updateYellowHeightLabel(val) {
+      document.getElementById('yellowHeightVal').innerText = val + "px";
+      broadcastData();
+    }
+    function updateGreenHeightLabel(val) {
+      document.getElementById('greenHeightVal').innerText = val + "px";
+      broadcastData();
+    }
+    function updateYellowSpeed(val) {
+      document.getElementById('yellowSpeedVal').innerText = val + "s";
+      broadcastData();
+    }
+    function updateGreenSpeed(val) {
+      document.getElementById('greenSpeedVal').innerText = val + "s";
+      broadcastData();
+    }
+
+    function adjustCricket(metricType, changeVal) {
+      if(metricType === 'runs') {
+        matchData.cricket.runs = Math.max(0, matchData.cricket.runs + changeVal);
+      } else if(metricType === 'wickets') {
+        matchData.cricket.wickets = Math.min(10, Math.max(0, matchData.cricket.wickets + changeVal));
+      }
+      updateSportData();
+    }
+
+    function adjustVolleyballSets(teamNum, setVal) {
+      if(teamNum === 1) {
+        matchData.volleyball.t1Sets = Math.max(0, matchData.volleyball.t1Sets + setVal);
+        document.getElementById('v-sets-t1-lbl').innerText = matchData.volleyball.t1Sets;
+      } else {
+        matchData.volleyball.t2Sets = Math.max(0, matchData.volleyball.t2Sets + setVal);
+        document.getElementById('v-sets-t2-lbl').innerText = matchData.volleyball.t2Sets;
+      }
+      updateSportData();
+    }
+
+    function resetCurrentSportScore() {
+      let current = matchData.activeSport;
+      if(confirm(`Kya aap score reset karna chahte hain?`)) {
+        if(current === 'cricket') {
+          matchData.cricket.runs = 0; matchData.cricket.wickets = 0;
+          document.getElementById('c-overs').value = "0.0";
+          document.getElementById('c-target').value = "TGT: N/A";
+        } else if(current === 'volleyball') {
+          matchData.volleyball.t1Score = 0; matchData.volleyball.t2Score = 0;
+          matchData.volleyball.t1Sets = 0; matchData.volleyball.t2Sets = 0;
+          document.getElementById('v-sets-t1-lbl').innerText = "0";
+          document.getElementById('v-sets-t2-lbl').innerText = "0";
+        } else {
+          matchData[current].t1Score = 0; matchData[current].t2Score = 0;
+        }
+        updateSportData();
+      }
+    }
+
+    function toggleScoreboardShow() {
+      if(mqttClient && mqttClient.connected) {
+        mqttClient.publish(topic, JSON.stringify({ type: 'toggle_visibility' }));
+      }
+    }
+
+    function toggleYellowPause() {
+      matchData.isYellowPaused = !matchData.isYellowPaused;
+      let btn = document.getElementById('pauseYellowBtn');
+      btn.innerText = matchData.isYellowPaused ? "▶ RUN" : "⏸ PAUSE";
+      btn.style.background = matchData.isYellowPaused ? "#22c55e" : "#ea580c";
+      broadcastData();
+    }
+
+    function toggleGreenPause() {
+      matchData.isGreenPaused = !matchData.isGreenPaused;
+      let btn = document.getElementById('pauseGreenBtn');
+      btn.innerText = matchData.isGreenPaused ? "▶ RUN" : "⏸ PAUSE";
+      btn.style.background = matchData.isGreenPaused ? "#22c55e" : "#ea580c";
+      broadcastData();
+    }
+
+    function updateSportData() {
+      let active = matchData.activeSport;
+      let displayStr = "";
+      if(active === 'kabaddi') {
+        displayStr = `${document.getElementById('k-t1-name').value} (${matchData.kabaddi.t1Score}) vs (${matchData.kabaddi.t2Score}) ${document.getElementById('k-t2-name').value}`;
+      } else if(active === 'cricket') {
+        displayStr = `${document.getElementById('c-t1-name').value} vs ${document.getElementById('c-t2-name').value} | ${matchData.cricket.runs}/${matchData.cricket.wickets}`;
+      } else if(active === 'football') {
+        displayStr = `${document.getElementById('f-t1-name').value} (${matchData.football.t1Score}) vs (${matchData.football.t2Score}) ${document.getElementById('f-t2-name').value}`;
+      } else if(active === 'volleyball') {
+        displayStr = `${document.getElementById('v-t1-name').value} vs ${document.getElementById('v-t2-name').value} | Pts: ${matchData.volleyball.t1Score}-${matchData.volleyball.t2Score}`;
+      } else {
+        displayStr = `${document.getElementById('o-t1-name').value} (${matchData.other.t1Score}) vs (${matchData.other.t2Score}) ${document.getElementById('o-t2-name').value}`;
+      }
+      document.getElementById('adminLivePreviewText').innerText = displayStr.toUpperCase();
+      broadcastData();
+    }
+
+    function updateTickerData() { broadcastData(); }
+
+    function broadcastData() {
+      if(mode !== 'admin' || !mqttClient || !mqttClient.connected) return;
+      
+      let syncPayload = {
+        type: 'sync_all_metrics',
+        matchData: matchData,
+        inputs: {
+          k_t1: document.getElementById('k-t1-name').value,
+          k_t2: document.getElementById('k-t2-name').value,
+          k_info: document.getElementById('k-info').value,
+          c_t1: document.getElementById('c-t1-name').value,
+          c_t2: document.getElementById('c-t2-name').value,
+          c_overs: document.getElementById('c-overs').value,
+          c_target: document.getElementById('c-target').value,
+          f_t1: document.getElementById('f-t1-name').value,
+          f_t2: document.getElementById('f-t2-name').value,
+          f_time: document.getElementById('f-time').value,
+          v_t1: document.getElementById('v-t1-name').value,
+          v_t2: document.getElementById('v-t2-name').value,
+          v_info: document.getElementById('v-info').value,
+          o_sport: document.getElementById('o-sport-name').value,
+          o_t1: document.getElementById('o-t1-name').value,
+          o_t2: document.getElementById('o-t2-name').value,
+          o_info: document.getElementById('o-info').value,
+          greenTitle: document.getElementById('inputGreenTitle').value,
+          yellowText: document.getElementById('inputYellowText').value,
+          tickerText: document.getElementById('inputTickerText').value,
+          yellowSpeed: document.getElementById('inputYellowSpeed').value,
+          greenSpeed: document.getElementById('inputGreenSpeed').value,
+          isYellowPaused: matchData.isYellowPaused,
+          isGreenPaused: matchData.isGreenPaused,
+          // New sizing fields
+          tickerWidth: document.getElementById('inputTickerWidth').value,
+          yellowHeight: document.getElementById('inputYellowHeight').value,
+          greenHeight: document.getElementById('inputGreenHeight').value
+        }
+      };
+      mqttClient.publish(topic, JSON.stringify(syncPayload));
+    }
+
+    if (mode === 'view') {
+      mqttClient.on('message', (t, rawMsg) => {
+        try {
+          let packet = JSON.parse(rawMsg.toString());
+          
+          if (packet.type === 'toggle_visibility') {
+            document.getElementById('liveScoreboard').classList.toggle('hidden');
+          } 
+          
+          else if (packet.type === 'sync_all_metrics') {
+            let activeSport = packet.matchData.activeSport;
+            let form = packet.inputs;
+            
+            if(activeSport === 'kabaddi') {
+              document.getElementById('geoTeam1Display').innerText = form.k_t1;
+              document.getElementById('geoTeam2Display').innerText = form.k_t2;
+              document.getElementById('geoScoreDisplay').innerText = `${packet.matchData.kabaddi.t1Score}-${packet.matchData.kabaddi.t2Score}`;
+              document.getElementById('geoTopInfoDisplay').innerText = form.k_info;
+            } else if(activeSport === 'cricket') {
+              document.getElementById('geoTeam1Display').innerText = form.c_t1;
+              document.getElementById('geoTeam2Display').innerText = form.c_t2;
+              document.getElementById('geoScoreDisplay').innerText = `${packet.matchData.cricket.runs}-${packet.matchData.cricket.wickets}`;
+              document.getElementById('geoTopInfoDisplay').innerText = `CRICKET • OVERS: ${form.c_overs} • ${form.c_target}`;
+            } else if(activeSport === 'football') {
+              document.getElementById('geoTeam1Display').innerText = form.f_t1;
+              document.getElementById('geoTeam2Display').innerText = form.f_t2;
+              document.getElementById('geoScoreDisplay').innerText = `${packet.matchData.football.t1Score}-${packet.matchData.football.t2Score}`;
+              document.getElementById('geoTopInfoDisplay').innerText = `FOOTBALL • ${form.f_time}`;
+            } else if(activeSport === 'volleyball') {
+              document.getElementById('geoTeam1Display').innerText = form.v_t1;
+              document.getElementById('geoTeam2Display').innerText = form.v_t2;
+              document.getElementById('geoScoreDisplay').innerText = `${packet.matchData.volleyball.t1Score}-${packet.matchData.volleyball.t2Score}`;
+              document.getElementById('geoTopInfoDisplay').innerText = `VOLLEYBALL • ${form.v_info} (SETS: ${packet.matchData.volleyball.t1Sets}-${packet.matchData.volleyball.t2Sets})`;
+            } else if(activeSport === 'other') {
+              document.getElementById('geoTeam1Display').innerText = form.o_t1;
+              document.getElementById('geoTeam2Display').innerText = form.o_t2;
+              document.getElementById('geoScoreDisplay').innerText = `${packet.matchData.other.t1Score}-${packet.matchData.other.t2Score}`;
+              document.getElementById('geoTopInfoDisplay').innerText = `${form.o_sport} • ${form.o_info}`;
+            }
+
+            document.getElementById('displayGreenTitle').innerText = form.greenTitle;
+            
+            let formatYellow = form.yellowText.replace(/\|/g, '<span class="yellow-bullet">•</span>');
+            document.getElementById('y-item1').innerHTML = formatYellow;
+            document.getElementById('y-item2').innerHTML = formatYellow;
+            
+            let formatText = form.tickerText.replace(/\|/g, '<span class="ticker-bullet">•</span>');
+            document.getElementById('item1').innerHTML = formatText;
+            document.getElementById('item2').innerHTML = formatText;
+            
+            // Speed & State Controls
+            let yTrack = document.querySelector('.yellow-ticker-track');
+            if(yTrack) {
+              yTrack.style.animationDuration = form.yellowSpeed + 's';
+              yTrack.style.animationPlayState = form.isYellowPaused ? 'paused' : 'running';
+            }
+            
+            let bTrack = document.querySelector('.ticker-track');
+            if(bTrack) {
+              bTrack.style.animationDuration = form.greenSpeed + 's';
+              bTrack.style.animationPlayState = form.isGreenPaused ? 'paused' : 'running';
+            }
+
+            // Realtime Size Layout Controls
+            let overlayWrapper = document.querySelector('.overlay-wrapper');
+            if(overlayWrapper) {
+              overlayWrapper.style.width = form.tickerWidth + '%';
+            }
+            let topBar = document.querySelector('.top-bar');
+            if(topBar) {
+              topBar.style.height = form.yellowHeight + 'px';
+            }
+            let bottomTicker = document.querySelector('.bottom-ticker');
+            if(bottomTicker) {
+              bottomTicker.style.height = form.greenHeight + 'px';
+            }
+          }
+        } catch(err) { console.error("Sync Error: ", err); }
+      });
+    }
+  </script>
+</body>
+</html>
